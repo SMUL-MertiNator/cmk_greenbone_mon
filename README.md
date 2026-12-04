@@ -2,6 +2,24 @@
 
 Checkmk extension for monitoring Greenbone tasks via the Greenbone Management Protocol (GMP). A special agent retrieves task data from the Greenbone appliance over SSH, and Checkmk creates services from it and displays the available information.
 
+![Version 0.0.1](https://img.shields.io/badge/version-0.0.1-blue) ![Checkmk](https://img.shields.io/badge/Checkmk-2.4%20%7C%202.5-green) ![Greenbone](https://img.shields.io/badge/Greenbone%20OS-25.0.9%2B-lightgrey)
+
+## Getting started
+
+```bash
+cd existing_repo
+git remote add origin <repo-url>
+git branch -M main
+git push -uf origin main
+```
+
+Or clone the repository:
+
+```bash
+git clone <repo-url>
+cd horizon_mon
+```
+
 ## Overview
 
 ```text
