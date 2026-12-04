@@ -1,0 +1,38 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: de\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+"Project-Id-Version: greenbone_mon 0.1.0\n"
+"MIME-Version: 1.0\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+msgid "Greenbone Security Manager (GSM) tasks"
+msgstr "Greenbone Security Manager (GSM) Tasks"
+
+msgid "Queries the tasks of a Greenbone Security Manager (GSM) through the Greenbone Management Protocol (GMP). One service is created per task. The host must use the setting 'Configured API integrations, no Checkmk agent'."
+msgstr "Fragt die Tasks eines Greenbone Security Managers (GSM) über das Greenbone Management Protocol (GMP) ab. Pro Task wird ein Service angelegt. Der Host muss die Einstellung 'Konfigurierte API-Integrationen, kein Checkmk-Agent' verwenden."
+
+msgid "Greenbone Security Manager (FQDN)"
+msgstr "Greenbone Security Manager (FQDN)"
+
+msgid "Fully qualified hostname of the Greenbone Security Manager, e.g. gsm.my-company.com"
+msgstr "Vollqualifizierter Hostname des Greenbone Security Managers, z. B. gsm.meine-firma.de"
+
+msgid "The Greenbone Security Manager (FQDN) must not be empty."
+msgstr "Der Greenbone Security Manager (FQDN) darf nicht leer sein."
+
+msgid "GMP username"
+msgstr "GMP-Benutzername"
+
+msgid "User with read access to the tasks. A dedicated read-only user is recommended."
+msgstr "Benutzer mit Lesezugriff auf die Tasks. Ein eigener Benutzer nur mit Leserechten wird empfohlen."
+
+msgid "The GMP username must not be empty."
+msgstr "Der GMP-Benutzername darf nicht leer sein."
+
+msgid "GMP password"
+msgstr "GMP-Passwort"
+
+msgid "Password of the GMP user. Use the Checkmk password store if possible."
+msgstr "Passwort des GMP-Benutzers. Nach Möglichkeit den Checkmk-Passwortspeicher verwenden."
