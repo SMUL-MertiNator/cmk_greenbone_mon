@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+#
+# agent_greenbone_mon - Checkmk special agent for Greenbone (GSM)
+# Checkmk 2.4 / GMP over SSH (port 22)
+#
+# File:
+#   local/lib/python3/cmk_addons/plugins/greenbone_mon/libexec/agent_greenbone_mon
+#
+# Role in the chain:
+#   rulesets/greenbone_mon_rule.py -> server_side_calls/greenbone_mon_call.py
+#   -> this agent -> (later) agent_based/*.py
+#
+# Step 3: prints task_count, one task= line per task and the XML tag
+# tree of the first task (to find field names for step 3b).
+
+import argparse
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from xml.sax.saxutils import escape
+
+import paramiko
+
+# SSH login of the tunnel, same as "gvm-cli ... ssh" without --ssh-user.
+# The GMP user (--username) logs in afterwards via <authenticate>.
+SSH_USER = "gmp"
+SSH_PASSWORD = ""
+
+
+def parse_args():
+    p = argparse.ArgumentParser(description="Checkmk special agent for Greenbone GSM")
+    p.add_argument("--fqdn", required=True)
+    p.add_argument("--username", required=True)  # GMP user
+    p.add_argument("--password", required=True)  # password store reference
+    p.add_argument("--port", type=int, default=22)
+    p.add_argument("--timeout", type=int, default=60)
+    # Unknown options from the rule are ignored instead of aborting.
+    args, _unknown = p.parse_known_args()
+    return args
+
+
+def resolve_password(raw):
+    # Checkmk passes "<id>:<path to passwords_merged>" for stored passwords.
+    # A plain value without such a reference is used as it is.
+    pw_id, sep, pw_path = raw.partition(":")
+    if sep and pw_path.startswith("/"):
+        from cmk.utils import password_store
+
+        return password_store.lookup(Path(pw_path), pw_id)
+    return raw
+
+
+
+def open_ssh(args):
+    client = paramiko.SSHClient()
+    client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+    # Empty SSH password, no keys, no agent (same as "gvm-cli ssh").
+    client.connect(
+        hostname=args.fqdn,
+        port=args.port,
+        username=SSH_USER,
+        password=SSH_PASSWORD,
+        timeout=args.timeout,
+        banner_timeout=args.timeout,
+        auth_timeout=args.timeout,
+        look_for_keys=False,
+        allow_agent=False,
+    )
+    # The GMP channel is opened with an empty command, as python-gvm does.
+    chan = client.get_transport().open_session(timeout=args.timeout)
+    chan.exec_command("")
+    chan.settimeout(args.timeout)
+    return client, chan
+
+
+def send_and_read(chan, xml_text):
+    chan.sendall(xml_text.encode("utf-8"))
+    buf = b""
+    while True:
+        try:
+            data = chan.recv(65536)
+        except Exception as exc:  # timeout
+            raise RuntimeError(f"no complete GMP response: {exc}")
+        if not data:
+            raise RuntimeError("connection closed before the GMP response")
+        buf += data
+        try:
+            return ET.fromstring(buf)  # parses only if the response is complete
+        except ET.ParseError:
+            continue
+
+
+def check_status(resp, what):
+    status = resp.get("status", "")
+    if not status.startswith("2"):
+        raise RuntimeError(f"{what} failed: {status} {resp.get('status_text', '')}")
+
+
+def authenticate_xml(user, password):
+    return (
+        "<authenticate><credentials>"
+        f"<username>{escape(user)}</username>"
+        f"<password>{escape(password)}</password>"
+        "</credentials></authenticate>"
+    )
+
+
+def dump_tree(elem, depth=0, out=None):
+    out = [] if out is None else out
+    text = (elem.text or "").strip()
+    attrs = " ".join(f'{k}="{v}"' for k, v in elem.attrib.items())
+    out.append(f"{'  ' * depth}{elem.tag}" + (f" [{attrs}]" if attrs else "")
+               + (f" = {text[:60]}" if text else ""))
+    for child in elem:
+        dump_tree(child, depth + 1, out)
+    return out
+
+
+def safe(value):
+    return (value or "").replace("|", "/").replace("\n", " ").strip()
+
+
+def main():
+    args = parse_args()
+    try:
+        password = resolve_password(args.password)
+        client, chan = open_ssh(args)
+    except Exception as exc:
+        print(f"ERROR: connection failed: {exc}", file=sys.stderr)
+        return 1
+
+    try:
+        check_status(send_and_read(chan, authenticate_xml(args.username, password)),
+                     "authenticate")
+        tasks = send_and_read(
+           chan,
+           '<get_tasks filter="apply_overrides=0 min_qod=70 rows=100 first=1 sort=name"/>'
+        )
+        check_status(tasks, "get_tasks")
+    except Exception as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        client.close()
+
+    task_list = tasks.findall("task")
+    print("<<<greenbone_mon_tasks:sep(124)>>>")
+    print(f"task_count={len(task_list)}")
+    for t in task_list:
+        print("task=" + "|".join([
+            safe(t.findtext("name")),
+            safe(t.findtext("status")),
+            safe(t.findtext("progress")),
+            safe(t.findtext("last_report/report/timestamp")),
+            safe(t.findtext("last_report/report/severity")),
+        ]))
+    if task_list:
+        print("tree_first_task:")
+        for line in dump_tree(task_list[0]):
+            print(line)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
