@@ -2,29 +2,25 @@
 # -*- coding: utf-8 -*-
 #
 # greenbone_mon_rule.py - Checkmk special agent rule (web interface)
-# Version 0.0.1 - Checkmk 2.4 and 2.5 / cmk.rulesets.v1 (SpecialAgent)
+# Version 0.0.2 - Checkmk 2.4 and 2.5 / cmk.rulesets.v1 (SpecialAgent)
 #
 # File:
-#   local/lib/python3/cmk_addons/plugins/greenbone_mon/rulesets/greenbone_mon_rule.py
+# local/lib/python3/cmk_addons/plugins/greenbone_mon/rulesets/greenbone_mon_rule.py
 #
 # Role in the chain:
-#   Start of the chain. The keys fqdn, username and password are read by
-#   server_side_calls/greenbone_mon_call.py (step 2), which turns them into
-#   the command line of libexec/agent_greenbone_mon. The name must equal
-#   name= of SpecialAgentConfig there.
+# Start of the chain. The keys fqdn, username, password, hostkey, port and
+# timeout are read by server_side_calls/greenbone_mon_call.py, which turns
+# them into the command line of libexec/agent_greenbone_mon. The name must
+# equal name= of SpecialAgentConfig there.
 #
 # Texts:
-#   Titles, help texts and error messages are English. The German texts are
-#   in the .po file; each msgid must match the joined string here exactly.
-
-from cmk.rulesets.v1 import Help, Label, Message, Title
+# Titles, help texts and error messages are English. The German texts are
+# in the .po file; each msgid must match the joined string here exactly.
+from cmk.rulesets.v1 import Help, Message, Title
 from cmk.rulesets.v1.form_specs import (
-    CascadingSingleChoice,
-    CascadingSingleChoiceElement,
     DefaultValue,
     DictElement,
     Dictionary,
-    FixedValue,
     Integer,
     Password,
     String,
@@ -41,8 +37,8 @@ def _not_empty(text: str) -> tuple:
 def _parameter_form_greenbone_mon() -> Dictionary:
     return Dictionary(
         elements={
-            # All three elements are required. The keys reach the server side
-            # call as params["fqdn"], params["username"], params["password"].
+            # All required elements reach the server side call as
+            # params["fqdn"], params["username"], params["password"], params["hostkey"].
             "fqdn": DictElement(
                 parameter_form=String(
                     title=Title("Greenbone Security Manager (FQDN)"),
@@ -68,13 +64,38 @@ def _parameter_form_greenbone_mon() -> Dictionary:
                 required=True,
             ),
             # The Password form spec offers the Checkmk password store or an
-            # explicit password. The value is handled as a secret in step 2.
+            # explicit password. The value is handled as a secret.
             "password": DictElement(
                 parameter_form=Password(
                     title=Title("GMP password"),
                     help_text=Help(
                         "Password of the GMP user. Use the Checkmk password "
                         "store if possible."
+                    ),
+                ),
+                required=True,
+            ),
+            # Pinned SSH host key of the appliance. Without a matching key the
+            # agent sends no credentials. Exactly 50 characters: "SHA256:" + 43.
+            "hostkey": DictElement(
+                parameter_form=String(
+                    title=Title("SSH host key fingerprint (SHA256)"),
+                    help_text=Help(
+                        "Expected SHA256 fingerprint of the SSH host key of the "
+                        "appliance, e.g. SHA256:AbC...xyz (as shown by ssh-keygen -lf). "
+                        "Read it on the appliance itself and compare it over a second, "
+                        "trusted channel before you enter it. The special agent aborts "
+                        "the connection if the appliance presents a different key."
+                    ),
+                    custom_validate=(
+                        LengthInRange(
+                            min_value=50,
+                            max_value=50,
+                            error_msg=Message(
+                                "Enter the SHA256 fingerprint of the SSH host key, "
+                                "e.g. SHA256:AbC... (50 characters)."
+                            ),
+                        ),
                     ),
                 ),
                 required=True,
@@ -101,54 +122,10 @@ def _parameter_form_greenbone_mon() -> Dictionary:
                 ),
                 required=False,
             ),
-            # Result: ("system", None), ("cafile", "<path>") or ("insecure", None).
-            "verify": DictElement(
-                parameter_form=CascadingSingleChoice(
-                    title=Title("Certificate verification"),
-                    help_text=Help(
-                        "How the TLS certificate of the appliance is verified. "
-                        "Appliances usually use a self-signed certificate: "
-                        "provide its CA file, or disable the verification for "
-                        "a trusted network."
-                    ),
-                    prefill=DefaultValue("system"),
-                    elements=[
-                        CascadingSingleChoiceElement(
-                            name="system",
-                            title=Title("Verify with system CAs"),
-                            parameter_form=FixedValue(value=None, label=Label("")),
-                        ),
-                        CascadingSingleChoiceElement(
-                            name="cafile",
-                            title=Title("Verify with CA file"),
-                            parameter_form=String(
-                                title=Title("CA certificate file"),
-                                help_text=Help(
-                                    "Path of a PEM file on the Checkmk server. "
-                                    "The site user must be able to read it."
-                                ),
-                                custom_validate=_not_empty(
-                                    "The CA file path must not be empty."
-                                ),
-                            ),
-                        ),
-                        CascadingSingleChoiceElement(
-                            name="insecure",
-                            title=Title("Do not verify"),
-                            parameter_form=FixedValue(value=None, label=Label("")),
-                        ),
-                    ],
-                ),
-                required=False,
-            ),
-
         },
     )
 
 
-# name must equal name= of SpecialAgentConfig in
-# server_side_calls/greenbone_mon_call.py and the file name
-# agent_greenbone_mon in libexec/.
 rule_spec_special_agent_greenbone_mon = SpecialAgent(
     name="greenbone_mon",
     title=Title("Greenbone Security Manager (GSM) tasks"),
@@ -157,7 +134,8 @@ rule_spec_special_agent_greenbone_mon = SpecialAgent(
     help_text=Help(
         "Queries the tasks of a Greenbone Security Manager (GSM) through the "
         "Greenbone Management Protocol (GMP). One service is created per task. "
-        "The host must use the setting 'Configured API integrations, no "
-        "Checkmk agent'."
+        "The SSH host key of the appliance is pinned and must be entered as a "
+        "SHA256 fingerprint. The host must use the setting 'Configured API "
+        "integrations, no Checkmk agent'."
     ),
 )

@@ -2,19 +2,27 @@
 # -*- coding: utf-8 -*-
 #
 # agent_greenbone_mon - Checkmk special agent for Greenbone (GSM)
-# Checkmk 2.4 / GMP over SSH (port 22)
+# Version 0.0.2 - Checkmk 2.4 and 2.5 / GMP over SSH (port 22)
 #
 # File:
-#   local/lib/python3/cmk_addons/plugins/greenbone_mon/libexec/agent_greenbone_mon
+# local/lib/python3/cmk_addons/plugins/greenbone_mon/libexec/agent_greenbone_mon
 #
 # Role in the chain:
-#   rulesets/greenbone_mon_rule.py -> server_side_calls/greenbone_mon_call.py
-#   -> this agent -> (later) agent_based/*.py
+# rulesets/greenbone_mon_rule.py -> server_side_calls/greenbone_mon_call.py
+# -> this agent -> agent_based/greenbone_mon_tasks.py
 #
-# Step 3: prints task_count, one task= line per task and the XML tag
-# tree of the first task (to find field names for step 3b).
-
+# Security:
+# The SSH host key of the appliance is pinned. The rule holds the expected
+# SHA256 fingerprint. If the appliance presents any other key, the handshake
+# is aborted before the GMP password is sent.
+#
+# Output:
+# <<<greenbone_mon_tasks:sep(124)>>> with one task= line per scan task.
 import argparse
+import base64
+import hashlib
+import hmac
+import re
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -27,17 +35,19 @@ import paramiko
 SSH_USER = "gmp"
 SSH_PASSWORD = ""
 
+FINGERPRINT_PREFIX = "SHA256:"
+FINGERPRINT_RE = re.compile(r"^SHA256:[A-Za-z0-9+/]{43}$")
+
 
 def parse_args():
     p = argparse.ArgumentParser(description="Checkmk special agent for Greenbone GSM")
     p.add_argument("--fqdn", required=True)
     p.add_argument("--username", required=True)  # GMP user
     p.add_argument("--password", required=True)  # password store reference
+    p.add_argument("--hostkey", required=True)  # expected SSH host key fingerprint (SHA256)
     p.add_argument("--port", type=int, default=22)
     p.add_argument("--timeout", type=int, default=60)
-    # Unknown options from the rule are ignored instead of aborting.
-    args, _unknown = p.parse_known_args()
-    return args
+    return p.parse_args()
 
 
 def resolve_password(raw):
@@ -51,27 +61,61 @@ def resolve_password(raw):
     return raw
 
 
+def host_key_fingerprint(key):
+    # Same format as "ssh-keygen -lf": SHA256 digest, base64, no padding.
+    digest = hashlib.sha256(key.asbytes()).digest()
+    return FINGERPRINT_PREFIX + base64.b64encode(digest).decode("ascii").rstrip("=")
+
+
+class PinnedHostKeyPolicy(paramiko.MissingHostKeyPolicy):
+    # No host keys are loaded, so paramiko asks this policy for every connection.
+    # Only the pinned fingerprint is accepted; anything else raises an exception
+    # during the handshake, before authentication and before the GMP password is sent.
+    def __init__(self, expected):
+        self.expected = expected
+
+    def missing_host_key(self, client, hostname, key):
+        actual = host_key_fingerprint(key)
+        if not hmac.compare_digest(actual, self.expected):
+            raise paramiko.SSHException(
+                f"SSH host key mismatch for {hostname}: the appliance presents {actual}, "
+                f"the rule expects {self.expected}. Connection aborted before login."
+            )
+
 
 def open_ssh(args):
     client = paramiko.SSHClient()
-    client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-    # Empty SSH password, no keys, no agent (same as "gvm-cli ssh").
-    client.connect(
-        hostname=args.fqdn,
-        port=args.port,
-        username=SSH_USER,
-        password=SSH_PASSWORD,
-        timeout=args.timeout,
-        banner_timeout=args.timeout,
-        auth_timeout=args.timeout,
-        look_for_keys=False,
-        allow_agent=False,
+    client.set_missing_host_key_policy(PinnedHostKeyPolicy(args.hostkey))
+    try:
+        # Empty SSH password, no keys, no agent (same as "gvm-cli ssh").
+        client.connect(
+            hostname=args.fqdn,
+            port=args.port,
+            username=SSH_USER,
+            password=SSH_PASSWORD,
+            timeout=args.timeout,
+            banner_timeout=args.timeout,
+            auth_timeout=args.timeout,
+            look_for_keys=False,
+            allow_agent=False,
+        )
+        # The GMP channel is opened with an empty command, as python-gvm does.
+        chan = client.get_transport().open_session(timeout=args.timeout)
+        chan.exec_command("")
+        chan.settimeout(args.timeout)
+        return client, chan
+    except Exception:
+        client.close()
+        raise
+
+
+def authenticate_xml(user, password):
+    return (
+        "<authenticate><credentials>"
+        f"<username>{escape(user)}</username>"
+        f"<password>{escape(password)}</password>"
+        "</credentials></authenticate>"
     )
-    # The GMP channel is opened with an empty command, as python-gvm does.
-    chan = client.get_transport().open_session(timeout=args.timeout)
-    chan.exec_command("")
-    chan.settimeout(args.timeout)
-    return client, chan
 
 
 def send_and_read(chan, xml_text):
@@ -97,32 +141,16 @@ def check_status(resp, what):
         raise RuntimeError(f"{what} failed: {status} {resp.get('status_text', '')}")
 
 
-def authenticate_xml(user, password):
-    return (
-        "<authenticate><credentials>"
-        f"<username>{escape(user)}</username>"
-        f"<password>{escape(password)}</password>"
-        "</credentials></authenticate>"
-    )
-
-
-def dump_tree(elem, depth=0, out=None):
-    out = [] if out is None else out
-    text = (elem.text or "").strip()
-    attrs = " ".join(f'{k}="{v}"' for k, v in elem.attrib.items())
-    out.append(f"{'  ' * depth}{elem.tag}" + (f" [{attrs}]" if attrs else "")
-               + (f" = {text[:60]}" if text else ""))
-    for child in elem:
-        dump_tree(child, depth + 1, out)
-    return out
-
-
 def safe(value):
     return (value or "").replace("|", "/").replace("\n", " ").strip()
 
 
 def main():
     args = parse_args()
+    if not FINGERPRINT_RE.match(args.hostkey):
+        print("ERROR: --hostkey must be a SHA256 fingerprint, e.g. SHA256:...", file=sys.stderr)
+        return 1
+
     try:
         password = resolve_password(args.password)
         client, chan = open_ssh(args)
@@ -131,11 +159,10 @@ def main():
         return 1
 
     try:
-        check_status(send_and_read(chan, authenticate_xml(args.username, password)),
-                     "authenticate")
+        check_status(send_and_read(chan, authenticate_xml(args.username, password)), "authenticate")
         tasks = send_and_read(
-           chan,
-           '<get_tasks filter="apply_overrides=0 min_qod=70 rows=100 first=1 sort=name"/>'
+            chan,
+            '<get_tasks filter="apply_overrides=0 min_qod=70 rows=100 first=1 sort=name"/>',
         )
         check_status(tasks, "get_tasks")
     except Exception as exc:
@@ -155,10 +182,6 @@ def main():
             safe(t.findtext("last_report/report/timestamp")),
             safe(t.findtext("last_report/report/severity")),
         ]))
-    if task_list:
-        print("tree_first_task:")
-        for line in dump_tree(task_list[0]):
-            print(line)
     return 0
 
 
