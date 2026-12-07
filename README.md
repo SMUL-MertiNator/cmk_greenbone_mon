@@ -70,7 +70,7 @@ See `CHANGELOG.md` for the documented version history.
 
 ## Status and contact
 
-Version 0.0.1, in operation on Checkmk 2.4. and Checkmk 2.5
+Version 0.0.2, in operation on Checkmk 2.4. and Checkmk 2.5
 
 Maintainer: `<Thomas Merten, Team IuK SMUL, thomas.merten@smul.sachsen.de>`
 
