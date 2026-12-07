@@ -1,7 +1,19 @@
 #!/usr/bin/env python3
-# File: greenbone_mon_tasks.py
-# Parses section greenbone_mon_tasks and creates one service per scan task.
-
+# -*- coding: utf-8 -*-
+# =============================================================================
+# File name:    greenbone_mon_tasks.py
+# Function:     Agent-based section, discovery and check for Greenbone scan
+#               tasks (section greenbone_mon_tasks)
+# Version:      greenbone_mon 0.0.2 | Checkmk 2.4 (tested 2.4.0p38 CEE) |
+#               Agent-based API v2
+# File path:    local/lib/python3/cmk_addons/plugins/greenbone_mon/agent_based/greenbone_mon_tasks.py
+# Version note: 0.0.2 - standard header added; check logic unchanged
+# =============================================================================
+#
+# Role in the chain:
+# libexec/agent_greenbone_mon -> section greenbone_mon_tasks -> this file
+# (parse, discovery, check) -> services "GSM Task <name>"
+#
 import time
 from datetime import datetime, timezone
 

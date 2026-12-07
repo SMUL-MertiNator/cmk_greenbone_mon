@@ -1,0 +1,39 @@
+greenbone_mon – To-do
+Based on version 0.0.2
+
+HIGH PRIORITY — BEFORE PUBLIC RELEASE
+
+[ ] Use unique Greenbone task IDs to prevent duplicate names and names containing
+    | or / from overwriting one another. Decide how IDs appear in services and
+    plan migration of existing services. Test collisions and renamed tasks.
+[ ] Retrieve all tasks with pagination. Test more than 100 tasks and page
+    boundaries; until then, consider an explicit warning at 100 results.
+[ ] Test stored and explicitly entered passwords on Checkmk 2.4.0p38 and 2.5.
+    Verify actual process arguments, logs and error output without exposing
+    secrets. Document the results; do not assume both paths behave identically.
+[ ] Add tests for correct, incorrect, missing and malformed fingerprints; verify
+    that a mismatch stops the connection before GMP authentication. The correct
+    and incorrect fingerprint cases have already been tested manually.
+[ ] Test bad GMP credentials, unreachable appliance and timeouts; document the
+    resulting Checkmk status, including stale services and recovery behaviour.
+[ ] Remove sensitive account data, addresses, hostnames and credentials from all
+    source files, documentation and repository history before public release.
+
+MEDIUM PRIORITY
+
+[ ] Review the task status policy, including Stopped, Interrupted and unknown
+    statuses. Decide when missing reports or severities should raise an alert.
+[ ] Confirm the default severity thresholds (WARN 4.0, CRIT 7.0). Implement
+    configurable severity and report-age thresholds and test boundary values.
+[ ] Limit GMP response size and total response duration; test malformed XML,
+    closed connections and slow or oversized responses.
+[ ] Update German translations for the current rule and fingerprint, correct the
+    .po version metadata, then recompile multisite.mo with msgfmt. Test the UI.
+[ ] Test the complete MKP installation, upgrade from 0.0.1, rollback, discovery,
+    executable permissions and Checkmk 2.5 compatibility.
+
+LATER / PROJECT MAINTENANCE
+
+[ ] Add graphing for greenbone_severity and consider additional report data.
+[ ] Confirm and document the license and tested Greenbone/Checkmk versions.
+[ ] Keep README, code comments and changelog aligned with implemented behaviour.

@@ -1,80 +1,72 @@
 # greenbone_mon
 
-Checkmk extension for monitoring Greenbone tasks via the Greenbone Management Protocol (GMP). A special agent retrieves task data from the Greenbone appliance over SSH, and Checkmk creates services from it and displays the available information.
+Checkmk extension for monitoring Greenbone tasks via the Greenbone Management Protocol (GMP). A special agent retrieves task data over SSH; a Checkmk check plugin turns the data into services.
 
-![Version 0.0.1](https://img.shields.io/badge/version-0.0.1-blue) ![Checkmk](https://img.shields.io/badge/Checkmk-2.4%20%7C%202.5-green) ![Greenbone](https://img.shields.io/badge/Greenbone%20OS-25.0.9%2B-lightgrey)
-
-## Getting started
-
-```bash
-cd existing_repo
-git remote add origin <repo-url>
-git branch -M main
-git push -uf origin main
-```
-
-Or clone the repository:
-
-```bash
-git clone <repo-url>
-cd horizon_mon
-```
+Version 0.0.2 — development version
 
 ## Overview
 
 ```text
-Checkmk special agent → SSH / GMP → Greenbone appliance
-                                  → Task data → Check plugin → Checkmk services
+Checkmk special agent -> SSH (pinned host key) / GMP -> Greenbone appliance
+                      -> Task data -> Check plugin -> Checkmk services
 ```
 
-This extension does not need a Windows agent or the Agent Bakery. The special agent communicates directly with the appliance.
+Unlike `horizon_mon`, this extension does not require a Windows agent or the Agent Bakery.
+
+## Security
+
+- The special agent compares the appliance's SSH host key against the configured SHA256 fingerprint. A mismatch aborts the connection before the GMP password is sent. No host key is accepted automatically.
+- The mismatch message displays the presented fingerprint. Verify it independently before trusting it.
+- The rule supports both a Checkmk password-store entry and an explicitly entered password. Using the password store is recommended; it is not enforced by the extension.
+- The server-side call uses Checkmk's `Secret` mechanism. The agent resolves a recognized password-store reference with `password_store.lookup()` and otherwise uses the value it receives directly. Do not assume that every configuration passes only a reference on the command line: the explicit-password path still needs testing.
+- The former certificate-verification option was removed because this connection uses SSH, not TLS.
 
 ## What Is Monitored?
 
-- **Greenbone tasks:** Checkmk creates services for the retrieved tasks and shows the available task information.
-- **Task status:** The status of each task is part of the retrieved data. Known examples are `Done`, `New` and `Stopped`.
-- **Severity and report time:** This information is shown where it is available for a task. Configurable thresholds and graphing are still planned.
-
-How individual status values are evaluated and how missing reports are handled still needs to be defined.
+- A `GSM Task <name>` service is discovered for each retrieved task, subject to the naming limitations below.
+- `Done`, `New`, `Running`, `Requested`, `Queued` and `Processing` are currently evaluated as OK; other statuses, including `Stopped`, are evaluated as WARN. Running tasks show progress when available.
+- The latest report severity uses fixed defaults of WARN at 4.0 and CRIT at 7.0. A configurable threshold rule is not yet included.
+- The age of the latest report is displayed when available, without default age thresholds. Missing severity or report data currently produces an OK message.
 
 ## Requirements
 
-- Checkmk **2.4.0p38 CEE**: the test environment used so far.
-- A Greenbone appliance with GMP access configured over **SSH, port 22**.
-- A Greenbone user account with permission to read the required task data.
-- A password for the GMP access stored in the Checkmk password store.
+- Checkmk 2.4.0p38 CEE, the environment tested so far. Checkmk 2.5 has not yet been verified for this extension.
+- A Greenbone appliance with GMP access over SSH, normally port 22.
+- A GMP account permitted to read the required tasks; a dedicated read-only account is recommended.
+- The GMP password, preferably in the Checkmk password store.
+- The SHA256 fingerprint of the appliance's SSH host key, independently verified.
 
-A GMP connection over TLS on port 9360 is not planned for now.
+GMP over TLS on port 9360 is not planned for now.
 
 ## Setup and Test
 
-1. Install the extension files in the Checkmk site and configure the special agent for the Greenbone host.
-2. Check SSH reachability and the username and password for GMP access.
-3. Test the special agent and verify that task data is output.
-4. Run service discovery on the Greenbone host in Checkmk and review the discovered services.
+1. Obtain the appliance's SSH host-key SHA256 fingerprint from a trusted appliance-side source, such as its console, and verify it independently. Use the `SHA256:...` format shown by `ssh-keygen -lf`.
+2. Compare the fingerprint over a trusted channel with the key presented to the Checkmk server. A network-only `ssh-keyscan` result does not establish identity.
+3. Install the extension files in the Checkmk site. For a manual installation, ensure `libexec/agent_greenbone_mon` is executable by the site user.
+4. Configure the Greenbone host to use “Configured API integrations, no Checkmk agent”. Create the special agent rule “Greenbone Security Manager (GSM) tasks” with the appliance address, GMP credentials and verified fingerprint. Set port and timeout if needed.
+5. Activate the configuration, test the agent and run service discovery. Review the discovered services and check the results.
 
-The exact setup steps and configuration field names depend on the current development state and still need to be documented.
+Do not trust a fingerprint copied solely from a mismatch message: it may be an attacker's key. If the host key changes legitimately, verify the new fingerprint through a trusted channel and update the rule.
 
-## Technical Notes
+Rules from version 0.0.1 do not contain the required fingerprint and may contain the removed certificate option. Open each rule, enter the verified fingerprint and save it again.
 
-- Checkmk passes the password as a reference in the format `ID:Path`. The special agent resolves this reference through the Checkmk password store, so the password does not need to be hard-coded in the agent.
-- The GMP request for tasks currently uses the filter `rows=100`, which retrieves up to 100 tasks. In the current test environment, all 17 tasks were detected.
-- With more than 100 tasks, the request must be adjusted or the results must be retrieved page by page.
+## Known Limitations
 
-## Planned Extensions
+- The task query requests up to 100 tasks (`rows=100`); pagination and a truncation warning are not implemented. Tasks beyond the limit can be omitted silently.
+- Tasks are identified by their names. Duplicate names can overwrite one another; replacing `|` with `/` can also cause collisions. Consequently, one service per task is not guaranteed in these cases.
+- The status policy and handling of missing reports need operational review. A missing report currently does not raise an alert.
+- The explicit-password path and password handling on Checkmk 2.5 still need to be tested. Avoid sharing unreviewed debug output or credentials.
+- Response-size and total-duration limits are not currently implemented.
 
-- **Ruleset:** Configurable thresholds for severity (`levels_severity`) and the age of the last report (`levels_report_age`).
-- **Graphing:** A graph for the metric `greenbone_severity`.
-- **Status evaluation:** Definition of which task statuses should result in OK, WARN, CRIT or UNKNOWN.
-- **Report age:** Monitoring whether regularly expected scan reports are up to date.
-- **Additional report data:** Evaluating whether and how findings by severity level can be added.
+## Planned Work
 
-These items are planned and not yet finished features.
+See `ToDo.txt` for priorities and outstanding tests. Planned improvements include task-ID-based identification, pagination, configurable severity and report-age thresholds, graphing, and a reviewed status policy.
 
 ## Development Status
 
-The extension is under development. Retrieving and detecting the 17 tasks has been tested successfully in the current environment. Version information, package distribution, license and further supported Checkmk or Greenbone versions still need to be added.
+In the current environment, all tasks were detected. The user tested version 0.0.2 with a correct fingerprint and observed working services; an incorrect fingerprint caused the connection to fail and the existing services to become stale. Further automated tests and a test on Checkmk 2.5 are outstanding. The license and additional supported versions remain to be confirmed.
 
+See `CHANGELOG.md` for the documented version history.
 
 ## Status and contact
 
